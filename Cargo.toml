@@ -1,0 +1,16 @@
+[package]
+name = "wave-viewer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow","default_fonts"] }
+rodio = { version = "0.20.1", default-features = false }
+hound = "3.5"
+rustfft = "6.2"
+rfd = "0.15"
+
+[profile.release]
+opt-level = 2
+strip = true

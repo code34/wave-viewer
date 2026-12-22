@@ -1,82 +1,137 @@
 # Wave Viewer
 
-**Jouez de la lumière au rythme de votre musique.**
+**Modular visual synthesis for audio engineers** · Windows x64 · Rust · GPU rendering
 
-Les basses soulèvent une surface lumineuse. Chaque coup de grosse caisse y propage une onde. Sur le dernier temps, vous gelez l’image d’un geste. Le morceau continue.
+Wave Viewer is a Windows prototype for patching audio analysis into GPU image processing. A new patch starts with random pixels. Every image module reads the previous stage, so changing the order changes the result.
 
-Wave Viewer est un projet de synthétiseur visuel modulaire pour Windows. L’idée est de partir d’un WAV, de jouer les effets en direct et de transformer la prise en clip MP4, entièrement hors ligne.
+## Run the prototype
 
-[![Maquette de la console avec modules câblés, 16 pads et séquenceur multipiste](Wave_Viewer_Visuels/05_console_live.png)](Wave_Viewer_Visuels/05_console_live.svg)
+Build with a Windows x64 Rust toolchain using `cargo build --release`. Run `target\release\wave-viewer.exe` on a driver supporting OpenGL 3.3. The pixel engine uses Rust, native OpenGL calls and project-owned GLSL shaders. The editor, playback, WAV decoder, FFT and file picker use external crates.
 
-> **En conception** · Le dépôt contient les spécifications et les maquettes statiques. Aucune version à tester pour le moment. [Suivre les prochaines versions sur GitHub](https://github.com/code34/wave-viewer/releases)
+1. Choose **File → Open WAV** or drop a mono or stereo WAV into the editor. **AUTO** shows the estimated tempo. **BPM ?** indicates an uncertain result and a 120 BPM fallback. Drag the value to override it.
+2. Start with **RANDOM → VIDEO OUT**. Drag **RANDOM OUT** to **SURFACE MESH IN**, then connect **SURFACE MESH OUT** to **VIDEO OUT IN**. Clicking the two ports also works. Drag either end of a connected cable to another compatible port of the same kind. The cable retains its color. Drop on empty space or press Esc to cancel. Right-click a cable to select one of ten colors for that connection. Right-click a port to clear its cables.
+3. Click a stage header marked **+** to insert it before the output. Click the header again to bypass it. Use **×** to close a module. Restore it with **Modules** or the **+** in its empty slot. Knob values survive closure during the session. Reconnect the restored module as needed. Drag a knob vertically, hold Shift for fine adjustment or double-click to reset.
+4. Choose **Patch → Example · audio modulation** and press Space to hear the source while the audio envelope and LFO drive displacement. **Patch → New · raw noise** restores an unprocessed signal.
+5. Hold the left mouse button across pads or sequencer cells to activate them. Hold the right button to clear them. Hover over a pad to identify its target. Only connected effects respond.
+6. Drag the monitor divider or use **Detach** to resize the monitor independently. **Pin** keeps it on top. Choose **Settings → Theme** for light or dark controls.
 
-## Première session avec *Immersion*
+Every OUT can drive every IN unless the connection creates an instantaneous loop. A new source replaces the previous input except on the mixer and the separate modulation path of Displacement. Project persistence, performance recording and MP4 export are planned. The diagrams and profiles below describe the [target design](SPECIFICATIONS.md).
 
-Le préréglage **Immersion** proposera un circuit déjà câblé, modifiable dès le premier morceau. Une seule surface remplit l’écran. La caméra en suit les plis pendant que la musique en transforme le relief.
+[![Engineering editor concept showing WAV analysis, control mixing, mesh displacement, optical effects and a multitrack sequencer](Wave_Viewer_Visuels/06_editeur_ingenierie.png)](Wave_Viewer_Visuels/06_editeur_ingenierie.svg)
 
-| Dans le morceau | À l’écran |
+*Engineering editor · Static mockup. The displayed settings are illustrative. [Open full-size SVG](Wave_Viewer_Visuels/06_editeur_ingenierie.svg)*
+
+## Pixel lab
+
+Choose **Patch → Pixel lab** to wire **Random → Pixel → Interactions → Video Out**. Click the module title or its lower ON/OFF switch to insert or bypass it. Use the arrows beneath the knobs to change banks, or right-click the bank name to select one directly. Drag vertically to turn a knob. Hold Shift for fine adjustment and double-click to reset.
+
+**Pixel** addresses individual render texels. Cell size groups samples, and X/Y offsets wrap at the edges. Each row of the RGB matrix produces one output channel from the three input channels. Gain and bias precede the optional binary threshold and quantization. Use **RED**, **GREEN** and **BLUE** for the three matrix rows. In **WRITE**, click **OFF** to arm pixel writing, set the radius to zero and click the monitor to inject one sample. The address uses a top-left origin in render pixels before downstream transformations.
+
+**Interactions** blends the current input with its previous state using Memory. The resulting neighborhood feeds either a signed 3 × 3 kernel or a cellular rule. Coupling blends the center value with the rule result. Control inputs can modulate Pixel gain or Interactions coupling while an image is connected. The rule advances once per rendered frame. Resizing reinitializes the state.
+
+To watch a single pixel move right, set Pixel gain to zero, arm **WRITE** and select an address. On Interactions set Coupling and Memory to 1. In **CLOCK**, press **HOLD**. Use **NORTH**, **CENTER** and **SOUTH** to set W to 1 and all other coefficients to 0. Use **STATE → RST**, then **CLOCK → STEP**. Each step reads the left neighbor. In cellular mode the eight surrounding pixels determine birth and survival. The initial rule uses B3/S23. In the BIRTH and SURVIVE masks, the rightmost bit represents zero neighbors and the leftmost represents eight.
+
+## Universal patching
+
+Try **WAV INPUT → FFT ANALYZER → CV MIXER → VIDEO OUT**. The mixer displays its actual output. Without a spatial signal, the entire monitor follows that level as grayscale. Video Out maps either 0…1 or −1…+1 to RGB8. Click the range in its header to switch. Intermediate GPU stages use signed floating-point textures.
+
+- **WAV INPUT IN** modulates analysis gain. The source audio is read-only.
+- **LFO IN** modulates frequency. **RANDOM IN** modulates grain size.
+- Image signals sent to scalar controls use the luminance of the center pixel from the previous frame. For spatial detail, route Random through the visual stages and patch the mixer into Displacement.
+
+## Signal flow
+
+The WAV source is read-only. Playback supplies the sample clock. Analyzers operate on separate working buffers and expose control signals to the visual graph. Visual modules have no write access to audio samples.
+
+```mermaid
+flowchart LR
+    W[WAV source] --> P[Playback]
+    W --> A[FFT / RMS / transients]
+    P -->|Sample clock| T[Transport]
+    T --> S[Pads / sequencer / automation]
+    A --> C[Control graph]
+    S --> C
+    C --> G[GPU simulation and rendering]
+    G --> M[Monitor]
+    G --> V[Video encoder]
+    W --> E[AAC encoder]
+    E --> X[MP4]
+    V --> X
+```
+
+Changing a patch, freezing a frame or triggering a blackout leaves playback running. The export path applies no creative audio processing. AAC compression is lossy.
+
+## Planned reference patch · Immersion
+
+A single luminous mesh fills the frame throughout the track. Low-frequency energy drives broad deformation. A slow oscillator maintains motion between beats. Each detected kick adds a short displacement pulse.
+
+![Displacement subcircuit combining smoothed bass energy, a low-frequency oscillator and a kick envelope](Wave_Viewer_Visuels/03_sous_circuit.png)
+
+| Signal path | Starting configuration | Probe |
+| --- | --- | --- |
+| Bass → smoother | 80 ms smoothing | Control amplitude before and after smoothing |
+| LFO → gain | 0.25 Hz, gain 0.35 | One cycle every 4 seconds |
+| Kick → ADSR | One trigger per detected attack | Trigger sample index and envelope shape |
+| Sum → clamp → displacement | Limit the summed control to [0, 2] | Peaks before limiting and final displacement control |
+
+**First experiment.** Loop a passage with isolated kicks. Disconnect the bass envelope and observe the four-second LFO cycle. Reconnect the envelope through the summing module. Probe both sides of the limiter to identify which peaks flatten out, then reduce the bass gain until the individual impacts are visible again.
+
+## Circuit editor
+
+| Interface | Planned behavior |
 | --- | --- |
-| Les graves montent | Les fibres se soulèvent puis se contractent. |
-| Deux frappes se succèdent | Les ondes se croisent et interfèrent. |
-| Les aigus crépitent | Les poussières accélèrent et scintillent. |
-| L’intensité augmente sur plusieurs mesures | La caméra se déplace et les couleurs évoluent. |
+| Universal jacks | A signal may drive an image input or a control. Video Out converts the final signal to display levels. |
+| Routing | One output can drive multiple inputs. Mixing and type conversion use explicit modules. Feedback requires a delay or frame memory. |
+| Live editing | Validate connections and dependency order before switching graphs at a frame boundary. Keep the last valid graph active during rewiring. |
+| Inspection | Trace dependencies, probe CV waveforms, inspect spectra and preview intermediate textures on a detachable monitor. |
+| Diagnostics | Report frame time, effective frame rate, GPU memory usage, missed frames and encoder state where measurable. |
 
-### Une boucle de 16 pas à essayer
+## Sequencing and replay
 
-1. **Câblez le mouvement.** Reliez les graves au relief de la surface. Remplacez-les par un oscillateur lent, puis mélangez les deux pour garder un mouvement entre les frappes.
-2. **Posez le rythme.** Programmez une onde aux pas 1 et 9, puis un éclat lumineux au pas 13.
-3. **Jouez par-dessus.** Maintenez le pad *Freeze* au pas 15 et relâchez-le au retour de la boucle. Ajustez le zoom pendant la prise.
-4. **Affinez le clip.** Décalez un déclenchement sur la chronologie, corrigez la courbe de zoom et exportez un extrait avant le morceau entier.
+[![Live console concept with 16 assignable pads and a multitrack step sequencer](Wave_Viewer_Visuels/05_console_live.png)](Wave_Viewer_Visuels/05_console_live.svg)
 
-[![Vue du rack modulaire avec banque de pads et grille de 16 pas](Wave_Viewer_Visuels/04_rack_modulaire.png)](Wave_Viewer_Visuels/04_rack_modulaire.svg)
+*Live console · Static mockup. [View the modular rack layout](Wave_Viewer_Visuels/04_rack_modulaire.svg)*
 
-Le séquenceur prévu propose **16, 32 ou 64 pas** par motif. Les **16 pads assignables** pourront déclencher plusieurs effets ensemble, immédiatement, au prochain temps ou à la prochaine mesure.
+- **16 assignable pads** with immediate, beat-aligned or bar-aligned triggering.
+- **16, 32 or 64 steps** with independent track lengths, rhythmic divisions and trigger probabilities.
+- **Sample-timed automation** for pad edges, parameter changes, routing edits and sequencer operations.
+- **Repeatable playback** from the initial patch state, random seeds and ordered events. Seeking restores simulation state from a valid checkpoint or the start of the track.
 
-## Du son au pixel
+## Future implementation targets
 
-Dans ce circuit, trois commandes déterminent le relief. Les graves lissés donnent le mouvement général, l’oscillateur ajoute une pulsation régulière et chaque frappe déclenche une poussée brève. Un limiteur borne leur somme avant la déformation du maillage.
-
-[![Sous-circuit de déformation combinant graves, oscillateur et enveloppe de grosse caisse](Wave_Viewer_Visuels/03_sous_circuit.png)](Wave_Viewer_Visuels/03_sous_circuit.svg)
-
-L’éditeur permettra de suivre chaque commande à la sonde, de prévisualiser une étape intermédiaire et de sauvegarder un sous-circuit pour le réutiliser sur un autre morceau.
-
-<details>
-<summary><strong>Explorer la maquette détaillée de l’éditeur</strong></summary>
-
-[![Éditeur détaillé, de l’analyse du WAV au rendu avec particules et bloom](Wave_Viewer_Visuels/06_editeur_ingenierie.png)](Wave_Viewer_Visuels/06_editeur_ingenierie.svg)
-
-</details>
-
-## Le son reste intact
-
-Le WAV sera ouvert en lecture seule. L’analyse fournira des commandes à l’image. Même un gel ou un écran noir laissera la musique se poursuivre. La piste audio du MP4 sera encodée depuis la source, sans effet sonore. L’encodage AAC reste avec pertes.
-
-<details>
-<summary><strong>Voir les chemins audio et vidéo et les objectifs techniques</strong></summary>
-
-![Séparation entre lecture, analyse visuelle et encodage audio](Wave_Viewer_Visuels/02_separation_audio.png)
-
-La position de lecture audio servira d’horloge aux pads et au séquenceur. Le moniteur et l’export utiliseront le même circuit. En cas de surcharge, la prévisualisation pourra sauter une image. L’export attendra le calcul de chacune.
-
-![Architecture prévue du WAV au MP4 avec rendu GPU et encodage NVENC](Wave_Viewer_Visuels/01_architecture.png)
-
-| Composant | Cible à valider |
+| Subsystem | Design target |
 | --- | --- |
-| Application | Windows x64, Rust, Vulkan |
-| Entrée | WAV PCM 16 bits, mono ou stéréo, 44,1 ou 48 kHz |
-| Profil de référence | 1080p à 60 images/s sur RTX 2070 de 8 Go |
-| Export | MP4, H.264 via NVENC, AAC stéréo à 320 kbit/s pour une source stéréo |
+| Runtime | Windows x64, Rust executable and internal library, offline operation |
+| Input baseline | WAV PCM 16-bit, mono or stereo, 44.1 or 48 kHz |
+| GPU | Native Vulkan and SPIR-V shaders, NVIDIA RTX 2070 with 8 GB VRAM as the reference device |
+| Reference profile | Native 1920 × 1080 at 60 fps, pending hardware benchmarks |
+| Video export | MP4, H.264 via NVENC, optional HEVC, 720p through 2160p at 30 or 60 fps |
+| Audio export | Proposed AAC stereo at 320 kbit/s for stereo sources |
 
-Le profil de référence reste à mesurer sur le matériel cible.
+During live playback, audio timing takes priority. The preview may reduce quality or skip a presentation under load. Offline export waits for every frame.
 
-</details>
+### Synchronization and verification
 
-## Vers la première version testable
+For sample rate `S`, frame rate `F` and `N` audio frames, derive each video boundary directly from its index to avoid cumulative rounding errors.
 
-- [ ] **Premier clip** — Lire un WAV, piloter une surface sur le GPU et vérifier la synchronisation du MP4 jusqu’à la dernière image.
-- [ ] **Première performance** — Ajouter Immersion, le câblage interactif, les pads, le séquenceur, l’enregistrement et le rejeu.
-- [ ] **Extensions** — Réutiliser des sous-circuits, enrichir les effets, connecter un contrôleur MIDI et tester les profils haute résolution.
+```text
+first_sample(i) = floor(i × S / F)
+video_frames    = ceil(N × F / S)
+```
 
-[Spécifications et critères de test](SPECIFICATIONS.md) · [Toutes les maquettes et tous les schémas](Wave_Viewer_Visuels/) · [Licence MIT](LICENSE)
+| Acceptance test | Expected result |
+| --- | --- |
+| Export a 257.2 s source | 7,716 frames at 30 fps or 15,432 frames at 60 fps |
+| Place reference impulses at the start, middle and end | At most one frame of audiovisual offset after delay compensation, with no cumulative drift |
+| Export two different visual patches with identical audio settings | Matching decoded audio tracks and an unchanged source WAV checksum |
+| Rewire the graph during playback | Uninterrupted audio while the new graph is validated |
 
-Copyright © 2026 Nicolas Boiteux
+## Development milestones
+
+- [ ] **End-to-end pipeline** — WAV playback, analysis, one GPU surface, monitoring and synchronized MP4 export.
+- [ ] **Interactive workstation** — Patch editor, probes, Immersion, pads, sequencing, recording and project replay.
+- [ ] **Extended processing** — Reusable subcircuits, persistent fields, advanced optics, MIDI and high-resolution benchmarks.
+
+[Engineering specification (French)](SPECIFICATIONS.md) · [Diagrams and interface studies](Wave_Viewer_Visuels/) · [Releases](https://github.com/code34/wave-viewer/releases)
+
+[MIT License](LICENSE) · Copyright © 2026 Nicolas Boiteux
